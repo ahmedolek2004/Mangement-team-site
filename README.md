@@ -17,6 +17,8 @@
    VITE_FIREBASE_STORAGE_BUCKET=...
    VITE_FIREBASE_MESSAGING_SENDER_ID=...
    VITE_FIREBASE_APP_ID=...
+   # Optional, after configuring Firebase App Check with reCAPTCHA v3:
+   VITE_FIREBASE_APPCHECK_SITE_KEY=...
    ```
 
    هذه إعدادات تطبيق Firebase للويب، وليست مفاتيح خادم سرية. لا تضع service account أو مفاتيح Admin SDK في متغيرات `VITE_`.
@@ -54,9 +56,17 @@
 ## البيانات والوظائف
 
 - ملفات الأعضاء في `profiles/{uid}`؛ الحالات `pending`, `approved`, `rejected` والأدوار `member`, `admin`.
-- مجموعات `projects`, `tasks`, `comments`, `notifications`.
-- التحديثات اللحظية عبر Firestore listeners.
-- Firestore Rules تمنع المستخدم غير الموافق عليه من قراءة مساحة العمل، وتقصر إدارة الأعضاء والمشاريع على المدير، وتقيّد تحريك المهمة للمسؤول عنها.
+- مجموعات `projects`, `tasks`, `comments`, `notifications`, `activity`، وقناة `channels/general` ورسائلها وقراءات المستخدمين.
+- شات عام لحظي للأعضاء الموافق عليهم، بتحميل آخر 50 رسالة وجلب الأقدم عند التمرير، ومؤشر غير مقروء.
+- إدارة كاملة للمشاريع للمدير: إنشاء وتعديل وحذف؛ حذف المشروع يفصل المهام المرتبطة به ولا يحذفها.
+- مهام مع labels وchecklist فرعية، وتقويم شهري للمواعيد، وmentions في تعليقات المهام مع تنبيه داخل التطبيق.
+- صفحة بروفايل لتعديل الاسم وكلمة المرور، وسجل نشاط للمشاريع والمهام والتعليقات.
+- تذكيرات متصفح اختيارية للمهام المستحقة خلال 24 ساعة؛ تظهر عند فتح لوحة العمل في متصفح يسمح بالإشعارات. لا تعمل كـ push مجدول بعد إغلاق التطبيق.
+- تطبيق PWA قابل للتثبيت مع تخزين محلي جزئي لقراءات Firestore وملفات التطبيق؛ لا تُخزَّن طلبات Firebase في service worker cache.
+- Firestore Rules تمنع المستخدم غير الموافق عليه من قراءة مساحة العمل، وتقصر إدارة الأعضاء والمشاريع على المدير، وتقيّد تحريك المهمة ورسائل القناة.
+- صور البروفايل والمرفقات غير مفعلة على Spark لأن Cloud Storage يحتاج Blaze. App Check جاهز اختياريًا: أضف reCAPTCHA v3 site key إلى `VITE_FIREBASE_APPCHECK_SITE_KEY` وفعّل provider في Console؛ لا تفرض enforcement قبل اختبار الموقع المنشور.
+- RTL وترجمة عربية كاملة، ونسخ Firestore الاحتياطية الآلية ما زالت تحتاج مرحلة إعداد منفصلة. النسخ المُدارة/التصدير قد تحتاج موارد Cloud Storage وخطة مدفوعة.
+- المشروع يبدأ بقاعدة Firebase جديدة فارغة؛ لا يتم ترحيل بيانات Supabase تلقائيًا. ملف `supabase/schema.sql` المتبقي من النسخة القديمة غير مستخدم في التطبيق.
 - المشروع يبدأ بقاعدة Firebase جديدة فارغة؛ لا يتم ترحيل بيانات Supabase تلقائيًا. ملف `supabase/schema.sql` المتبقي من النسخة القديمة غير مستخدم في التطبيق.
 
 ## النشر على Vercel أو Firebase Hosting
@@ -67,5 +77,8 @@
 
 ```sh
 npm run test
+npm run test:rules
 npm run build
 ```
+
+`test:rules` يشغّل Firestore Emulator بمشروع تجريبي `demo-*` ولا يتصل بقاعدة الإنتاج. يحتاج Java؛ التنزيل الأول للمحاكي يتم تلقائيًا.

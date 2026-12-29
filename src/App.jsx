@@ -8,6 +8,9 @@ import DashboardPage from './pages/DashboardPage.jsx'
 import TasksPage from './pages/TasksPage.jsx'
 import ProjectsPage from './pages/ProjectsPage.jsx'
 import TeamPage from './pages/TeamPage.jsx'
+import ChatPage from './pages/ChatPage.jsx'
+import ProfilePage from './pages/ProfilePage.jsx'
+import ActivityPage from './pages/ActivityPage.jsx'
 
 function SetupRequired() {
   return (
@@ -40,6 +43,9 @@ function ProtectedApp() {
         <Route index element={<DashboardPage />} />
         <Route path="tasks" element={<TasksPage />} />
         <Route path="projects" element={<ProjectsPage />} />
+        <Route path="chat" element={<ChatPage />} />
+        <Route path="profile" element={<ProfilePage />} />
+        <Route path="activity" element={<ActivityPage />} />
         <Route path="team" element={profile.role === 'admin' ? <TeamPage /> : <Navigate to="/app" replace />} />
         <Route path="*" element={<Navigate to="/app" replace />} />
       </Routes>

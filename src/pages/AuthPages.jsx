@@ -65,7 +65,7 @@ export default function AuthPages({ mode = 'login' }) {
         const credential = await createUserWithEmailAndPassword(auth, form.email.trim(), form.password)
         await createProfile(credential.user, { fullName: form.fullName.trim(), joinMessage: form.message.trim() })
         await signOut(auth)
-        setSuccess('Your request is in. An admin will review your account; no email confirmation is required.')
+        setSuccess('Your request is saved. For the first account, promote its profile to admin in Firebase Console (README → Assign first admin), then sign in. Other accounts need approval from that admin. Email confirmation is not required.')
         setForm({ fullName: '', email: '', password: '', message: '' })
       } else {
         await signInWithEmailAndPassword(auth, form.email.trim(), form.password)
@@ -112,14 +112,19 @@ export default function AuthPages({ mode = 'login' }) {
 }
 
 AuthPages.Pending = function Pending({ profile }) {
-  const { signOut } = useAuth()
+  const { signOut, refreshProfile, profileError } = useAuth()
   const [busy, setBusy] = useState(false)
+  const handleRefresh = async () => {
+    setBusy(true)
+    await refreshProfile()
+    setBusy(false)
+  }
   const handleSignOut = async () => {
     setBusy(true)
     await signOut()
-    setBusy(false)
   }
   const rejected = profile.approval_status === 'rejected'
+  const approvalNeedsCleanup = String(profile.approval_status ?? '').trim().toLowerCase() === 'approved' && profile.approval_status !== 'approved'
   return (
     <main className="pending-screen">
       <div className="pending-card">
@@ -128,7 +133,10 @@ AuthPages.Pending = function Pending({ profile }) {
         <h1>{rejected ? 'We couldn’t approve this request.' : 'You’re on the list.'}</h1>
         <p className="muted">{rejected ? 'Please contact the team administrator if you think this is a mistake.' : `Thanks${profile.full_name ? `, ${profile.full_name.split(' ')[0]}` : ''}. An admin will review your request. We’ll let you know when your workspace is ready.`}</p>
         {profile.join_message && <blockquote>“{profile.join_message}”</blockquote>}
-        <button className="button button-quiet button-full" onClick={handleSignOut} disabled={busy}>{busy ? 'Signing out…' : 'Sign out'}</button>
+        {approvalNeedsCleanup && <div className="form-message error-message">Firebase saved the approval value as {JSON.stringify(profile.approval_status)}. In Firestore, edit it to exactly <code>approved</code> with no spaces before or after.</div>}
+        {profileError && <div className="form-message error-message">{profileError}</div>}
+        <button className="button button-primary button-full" onClick={handleRefresh} disabled={busy}>{busy ? 'Checking…' : 'I’ve been approved — check again'}</button>
+        <button className="button button-quiet button-full" onClick={handleSignOut} disabled={busy}>Sign out</button>
       </div>
     </main>
   )

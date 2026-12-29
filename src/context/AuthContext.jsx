@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { onAuthStateChanged, signOut as firebaseSignOut } from 'firebase/auth'
-import { auth, hasFirebaseConfig, subscribeProfile } from '../lib/firebase.js'
+import { auth, getProfile, hasFirebaseConfig, subscribeProfile } from '../lib/firebase.js'
 
 const AuthContext = createContext(null)
 
@@ -41,9 +41,20 @@ export function AuthProvider({ children }) {
   const value = useMemo(() => ({
     session,
     user: session?.user ?? null,
+    userId: session?.user?.uid ?? null,
     profile,
     loading,
     profileError,
+    refreshProfile: async () => {
+      if (!session?.user?.uid) return
+      try {
+        const nextProfile = await getProfile(session.user.uid)
+        setProfile(nextProfile)
+        setProfileError(nextProfile ? '' : 'Profile is missing for this Firebase account.')
+      } catch (error) {
+        setProfileError(error.message)
+      }
+    },
     signOut: async () => { if (auth) await firebaseSignOut(auth) },
   }), [session, profile, loading, profileError])
 

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { Activity, Bell, Check, ChevronDown, FolderKanban, LayoutDashboard, LogOut, Menu, Sparkles, UsersRound } from 'lucide-react'
-import { markNotificationRead, markNotificationsRead, subscribeNotifications } from '../lib/firebase.js'
+import { Activity, Bell, Check, ChevronDown, CircleUserRound, FolderKanban, LayoutDashboard, LogOut, Menu, MessageCircle, Sparkles, UsersRound } from 'lucide-react'
+import { markNotificationRead, markNotificationsRead, subscribeChatUnread, subscribeNotifications } from '../lib/firebase.js'
 import { useAuth } from '../context/AuthContext.jsx'
 import { getInitials } from '../lib/workflow.js'
 
@@ -9,14 +9,18 @@ const pageNames = {
   '/app': 'Overview',
   '/app/tasks': 'Tasks',
   '/app/projects': 'Projects',
+  '/app/chat': 'Team chat',
+  '/app/profile': 'My profile',
+  '/app/activity': 'Activity',
   '/app/team': 'Your team',
 }
 
 export default function AppShell({ children }) {
-  const { user, profile, signOut } = useAuth()
+  const { user, userId, profile, signOut } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
   const [notifications, setNotifications] = useState([])
+  const [chatUnread, setChatUnread] = useState(false)
   const [noticeOpen, setNoticeOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
@@ -24,9 +28,26 @@ export default function AppShell({ children }) {
   const unreadCount = notifications.filter((item) => !item.read_at).length
 
   useEffect(() => {
-    if (!user) return undefined
-    return subscribeNotifications(user.id, setNotifications, () => setNotifications([]))
-  }, [user])
+    if (!userId) {
+      setNotifications([])
+      return undefined
+    }
+    return subscribeNotifications(userId, setNotifications, (error) => {
+      console.error('Could not load notifications:', error)
+      setNotifications([])
+    })
+  }, [userId])
+
+  useEffect(() => {
+    if (!userId) {
+      setChatUnread(false)
+      return undefined
+    }
+    return subscribeChatUnread(userId, setChatUnread, (error) => {
+      console.error('Could not load chat unread state:', error)
+      setChatUnread(false)
+    })
+  }, [userId])
 
   const handleSignOut = async () => {
     setSigningOut(true)
@@ -49,6 +70,9 @@ export default function AppShell({ children }) {
     { to: '/app', label: 'Overview', icon: LayoutDashboard, end: true },
     { to: '/app/tasks', label: 'Tasks', icon: Check },
     { to: '/app/projects', label: 'Projects', icon: FolderKanban },
+    { to: '/app/chat', label: 'Chat', icon: MessageCircle },
+    { to: '/app/profile', label: 'My profile', icon: CircleUserRound },
+    { to: '/app/activity', label: 'Activity', icon: Activity },
     ...(profile?.role === 'admin' ? [{ to: '/app/team', label: 'Your team', icon: UsersRound }] : []),
   ]
 
@@ -59,7 +83,7 @@ export default function AppShell({ children }) {
         <div className="workspace-switch"><span className="workspace-monogram">PB</span><span><strong>Plan B Team</strong><small>Team workspace</small></span><ChevronDown size={15} /></div>
         <div className="nav-label">WORKSPACE</div>
         <nav className="side-nav" aria-label="Main navigation">
-          {navItems.map(({ to, label, icon: Icon, end }) => <NavLink key={to} to={to} end={end} onClick={() => setMenuOpen(false)} className={({ isActive }) => `nav-item ${isActive ? 'nav-item-active' : ''}`}><Icon size={18} strokeWidth={1.8} /><span>{label}</span>{label === 'Your team' && profile?.role === 'admin' ? <span className="nav-admin-dot" /> : null}</NavLink>)}
+          {navItems.map(({ to, label, icon: Icon, end }) => <NavLink key={to} to={to} end={end} onClick={() => setMenuOpen(false)} className={({ isActive }) => `nav-item ${isActive ? 'nav-item-active' : ''}`}><Icon size={18} strokeWidth={1.8} /><span>{label}</span>{label === 'Your team' && profile?.role === 'admin' ? <span className="nav-admin-dot" /> : null}{label === 'Chat' && chatUnread ? <span className="chat-unread-dot" aria-label="Unread messages" /> : null}</NavLink>)}
         </nav>
         <div className="sidebar-bottom">
           <div className="sidebar-tip"><span className="tip-glyph"><Activity size={15} /></span><p><strong>Keep the momentum.</strong><br />Small updates help everyone stay in sync.</p></div>
@@ -86,7 +110,7 @@ export default function AppShell({ children }) {
         </header>
         <div className="page-content">{children}</div>
       </main>
-      <nav className="mobile-nav" aria-label="Mobile navigation">{navItems.slice(0, 4).map(({ to, label, icon: Icon, end }) => <NavLink key={to} to={to} end={end} className={({ isActive }) => `mobile-nav-item ${isActive ? 'mobile-nav-active' : ''}`}><Icon size={19} /><span>{label}</span></NavLink>)}</nav>
+      <nav className="mobile-nav" aria-label="Mobile navigation">{navItems.slice(0, 5).map(({ to, label, icon: Icon, end }) => <NavLink key={to} to={to} end={end} className={({ isActive }) => `mobile-nav-item ${isActive ? 'mobile-nav-active' : ''}`}><span className="mobile-nav-icon"><Icon size={19} />{label === 'Chat' && chatUnread ? <i className="chat-unread-dot" /> : null}</span><span>{label}</span></NavLink>)}</nav>
     </div>
   )
 }

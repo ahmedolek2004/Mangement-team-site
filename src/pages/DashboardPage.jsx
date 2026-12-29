@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { ArrowDownRight, ArrowRight, ArrowUpRight, CalendarDays, Check, CirclePlus, Clock3, FolderKanban, Plus, Sparkles, Target, UsersRound } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { ArrowDownRight, ArrowRight, ArrowUpRight, BellRing, CalendarDays, Check, CirclePlus, Clock3, FolderKanban, Plus, Sparkles, Target, UsersRound } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useWorkspaceData } from '../hooks/useWorkspaceData.js'
@@ -8,9 +8,10 @@ import TaskComposer from '../components/TaskComposer.jsx'
 import ProjectComposer from '../components/ProjectComposer.jsx'
 
 export default function DashboardPage() {
-  const { profile } = useAuth()
+  const { user, profile } = useAuth()
   const { tasks, projects, members, loading, error, refresh } = useWorkspaceData()
   const [newTaskOpen, setNewTaskOpen] = useState(false)
+  const [reminderPermission, setReminderPermission] = useState(() => typeof Notification === 'undefined' ? 'unsupported' : Notification.permission)
   const [newProjectOpen, setNewProjectOpen] = useState(false)
   const completed = tasks.filter((task) => task.status === 'done').length
   const active = tasks.filter((task) => task.status !== 'done').length
@@ -23,9 +24,44 @@ export default function DashboardPage() {
   const nextTasks = [...tasks].filter((task) => task.status !== 'done').sort((a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999')).slice(0, 5)
   const stageCounts = TASK_STATUSES.map((status) => ({ ...status, count: tasks.filter((task) => task.status === status.id).length }))
 
+  useEffect(() => {
+    if (reminderPermission !== 'granted' || !user?.uid) return
+    const now = Date.now()
+    tasks.filter((task) => task.due_date && task.status !== 'done').forEach((task) => {
+      const dueAt = new Date(`${task.due_date}T23:59:59`).getTime()
+      const hoursLeft = (dueAt - now) / 3_600_000
+      if (hoursLeft < 0 || hoursLeft > 24) return
+      const storageKey = `plan-b-reminder:${user.uid}:${task.id}:${task.due_date}`
+      try {
+        if (localStorage.getItem(storageKey)) return
+        localStorage.setItem(storageKey, 'shown')
+        const body = `“${task.title}” is due ${hoursLeft < 1 ? 'within the hour' : 'within 24 hours'}.`
+        const displayReminder = async () => {
+          const registration = await navigator.serviceWorker?.ready
+          if (registration?.showNotification) {
+            await registration.showNotification('Plan B task due soon', { body, tag: storageKey })
+          } else if (typeof Notification !== 'undefined') {
+            new Notification('Plan B task due soon', { body, tag: storageKey })
+          }
+        }
+        displayReminder().catch((error) => console.warn('Could not show a browser reminder:', error))
+      } catch (reminderError) {
+        console.warn('Could not display a task reminder:', reminderError)
+      }
+    })
+  }, [tasks, reminderPermission, user?.uid])
+
+  const enableReminders = async () => {
+    if (typeof Notification === 'undefined') {
+      setReminderPermission('unsupported')
+      return
+    }
+    setReminderPermission(await Notification.requestPermission())
+  }
+
   return (
     <>
-      <section className="page-intro dashboard-intro"><div><span className="eyebrow"><span className="live-dot" /> YOUR TEAM, IN RHYTHM</span><h1>{greeting}, {firstName}<span className="hello-comma">.</span></h1><p>Here’s the shape of work today. Pick a next step and keep things moving.</p></div><div className="intro-actions">{profile?.role === 'admin' && <button className="button button-quiet" onClick={() => setNewProjectOpen(true)}><FolderKanban size={16} /> New project</button>}<button className="button button-primary" onClick={() => setNewTaskOpen(true)}><Plus size={17} /> New task</button></div></section>
+      <section className="page-intro dashboard-intro"><div><span className="eyebrow"><span className="live-dot" /> YOUR TEAM, IN RHYTHM</span><h1>{greeting}, {firstName}<span className="hello-comma">.</span></h1><p>Here’s the shape of work today. Pick a next step and keep things moving.</p></div><div className="intro-actions">{profile?.role === 'admin' && <button className="button button-quiet" onClick={() => setNewProjectOpen(true)}><FolderKanban size={16} /> New project</button>}{reminderPermission !== 'unsupported' && <button className="button button-quiet" onClick={enableReminders} disabled={reminderPermission === 'granted' || reminderPermission === 'denied'} title="Reminders appear while the app is open and this browser allows notifications."><BellRing size={15} />{reminderPermission === 'granted' ? 'Reminders on' : reminderPermission === 'denied' ? 'Reminders blocked' : 'Enable reminders'}</button>}<button className="button button-primary" onClick={() => setNewTaskOpen(true)}><Plus size={17} /> New task</button></div></section>
       {error && <div className="inline-alert">We couldn’t load workspace data: {error}</div>}
       {loading ? <div className="loading-card"><span className="spinner" />Getting your workspace ready…</div> : <>
         <section className="stat-grid">

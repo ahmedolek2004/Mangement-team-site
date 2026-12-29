@@ -1,18 +1,239 @@
-rules_version='2'
-
+rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /{document=**} {
-      // This rule allows anyone with your database reference to view, edit,
-      // and delete all data in your database. It is useful for getting
-      // started, but it is configured to expire after 30 days because it
-      // leaves your app open to attackers. At that time, all client
-      // requests to your database will be denied.
-      //
-      // Make sure to write security rules for your app before that time, or
-      // else all client requests to your database will be denied until you
-      // update your rules.
-      allow read, write: if request.time < timestamp.date(2027, 1, 28);
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function profilePath(userId) {
+      return /databases/$(database)/documents/profiles/$(userId);
+    }
+
+    function hasProfile() {
+      return signedIn() && exists(profilePath(request.auth.uid));
+    }
+
+    function isApproved() {
+      return hasProfile()
+        && get(profilePath(request.auth.uid)).data.approval_status == 'approved';
+    }
+
+    function isAdmin() {
+      return hasProfile()
+        && get(profilePath(request.auth.uid)).data.role == 'admin'
+        && get(profilePath(request.auth.uid)).data.approval_status == 'approved';
+    }
+
+    function validProject(data) {
+      return data.keys().hasAll([
+          'name', 'description', 'color', 'status', 'start_date', 'due_date', 'created_by', 'created_at'
+        ])
+        && data.keys().hasOnly([
+          'name', 'description', 'color', 'status', 'start_date', 'due_date', 'created_by', 'created_at'
+        ])
+        && data.name is string
+        && data.status in ['active', 'completed', 'archived'];
+    }
+
+    function validTask(data) {
+      return data.keys().hasAll([
+          'project_id', 'title', 'description', 'status', 'priority', 'assigned_to', 'created_by', 'due_date', 'created_at', 'updated_at'
+        ])
+        && data.keys().hasOnly([
+          'project_id', 'title', 'description', 'status', 'priority', 'assigned_to', 'created_by', 'due_date', 'created_at', 'updated_at', 'labels', 'subtasks'
+        ])
+        && data.title is string
+        && data.status in ['backlog', 'todo', 'in_progress', 'review', 'done']
+        && data.priority in ['low', 'medium', 'high', 'urgent']
+        && (!data.keys().hasAny(['labels']) || (data.labels is list && data.labels.size() <= 10))
+        && (!data.keys().hasAny(['subtasks']) || (data.subtasks is list && data.subtasks.size() <= 30));
+    }
+
+    match /profiles/{userId} {
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasAll([
+          'full_name', 'email', 'role', 'approval_status', 'join_message', 'created_at'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'full_name', 'email', 'role', 'approval_status', 'join_message', 'created_at'
+        ])
+        && request.resource.data.role == 'member'
+        && request.resource.data.approval_status == 'pending';
+      allow get, list: if signedIn()
+        && (request.auth.uid == userId
+          || isAdmin()
+          || (isApproved() && resource.data.approval_status == 'approved'));
+      allow update: if (isAdmin()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'approval_status'])
+          && request.resource.data.role in ['admin', 'member']
+          && request.resource.data.approval_status in ['pending', 'approved', 'rejected'])
+        || (signedIn()
+          && request.auth.uid == userId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['full_name'])
+          && request.resource.data.full_name is string
+          && request.resource.data.full_name.size() > 0
+          && request.resource.data.full_name.size() <= 80);
+      allow delete: if isAdmin();
+    }
+
+    match /projects/{projectId} {
+      allow read: if isApproved();
+      allow create: if isAdmin()
+        && validProject(request.resource.data)
+        && request.resource.data.created_by == request.auth.uid;
+      allow update: if isAdmin()
+        && validProject(request.resource.data)
+        && request.resource.data.created_by == resource.data.created_by;
+      allow delete: if isAdmin();
+    }
+
+    match /tasks/{taskId} {
+      allow read: if isApproved();
+      allow create: if isApproved()
+        && validTask(request.resource.data)
+        && request.resource.data.created_by == request.auth.uid;
+      allow update: if (isAdmin()
+          && validTask(request.resource.data)
+          && request.resource.data.created_by == resource.data.created_by)
+        || (isApproved()
+          && resource.data.created_by == request.auth.uid
+          && validTask(request.resource.data)
+          && request.resource.data.created_by == resource.data.created_by)
+        || (isApproved()
+          && resource.data.assigned_to == request.auth.uid
+          && validTask(request.resource.data)
+          && request.resource.data.created_by == resource.data.created_by
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updated_at']));
+      allow delete: if isAdmin()
+        || (isApproved() && resource.data.created_by == request.auth.uid);
+    }
+
+    match /comments/{commentId} {
+      allow read: if isApproved();
+      allow create: if isApproved()
+        && request.resource.data.keys().hasAll(['task_id', 'author_id', 'body', 'created_at'])
+        && request.resource.data.keys().hasOnly(['task_id', 'author_id', 'body', 'created_at', 'mention_ids'])
+        && request.resource.data.author_id == request.auth.uid
+        && request.resource.data.body is string
+        && request.resource.data.body.size() > 0
+        && request.resource.data.body.size() <= 3000
+        && (!request.resource.data.keys().hasAny(['mention_ids'])
+          || (request.resource.data.mention_ids is list && request.resource.data.mention_ids.size() <= 20))
+        && exists(/databases/$(database)/documents/tasks/$(request.resource.data.task_id));
+      allow delete: if isAdmin()
+        || (isApproved() && resource.data.author_id == request.auth.uid)
+        || (isApproved()
+          && get(/databases/$(database)/documents/tasks/$(resource.data.task_id)).data.created_by == request.auth.uid);
+      allow update: if false;
+    }
+
+    match /notifications/{notificationId} {
+      allow read: if isApproved() && resource.data.recipient_id == request.auth.uid;
+      allow create: if isApproved()
+        && request.resource.data.keys().hasAll([
+          'recipient_id', 'actor_id', 'task_id', 'message', 'read_at', 'created_at'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'recipient_id', 'actor_id', 'task_id', 'message', 'read_at', 'created_at', 'comment_id'
+        ])
+        && request.resource.data.actor_id == request.auth.uid
+        && request.resource.data.recipient_id != request.auth.uid
+        && exists(profilePath(request.resource.data.recipient_id))
+        && get(profilePath(request.resource.data.recipient_id)).data.approval_status == 'approved'
+        && exists(/databases/$(database)/documents/tasks/$(request.resource.data.task_id))
+        && ((get(/databases/$(database)/documents/tasks/$(request.resource.data.task_id)).data.created_by == request.resource.data.recipient_id
+          || get(/databases/$(database)/documents/tasks/$(request.resource.data.task_id)).data.assigned_to == request.resource.data.recipient_id)
+          || (request.resource.data.keys().hasAny(['comment_id'])
+            && exists(/databases/$(database)/documents/comments/$(request.resource.data.comment_id))
+            && get(/databases/$(database)/documents/comments/$(request.resource.data.comment_id)).data.task_id == request.resource.data.task_id
+            && get(/databases/$(database)/documents/comments/$(request.resource.data.comment_id)).data.author_id == request.auth.uid
+            && get(/databases/$(database)/documents/comments/$(request.resource.data.comment_id)).data.keys().hasAny(['mention_ids'])
+            && get(/databases/$(database)/documents/comments/$(request.resource.data.comment_id)).data.mention_ids.hasAny([request.resource.data.recipient_id])));
+      allow update: if isApproved()
+        && resource.data.recipient_id == request.auth.uid
+        && request.resource.data.recipient_id == resource.data.recipient_id
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read_at']);
+      allow delete: if false;
+    }
+
+    match /activity/{activityId} {
+      allow read: if isApproved();
+      allow create: if isApproved()
+        && request.resource.data.keys().hasAll([
+          'actor_id', 'action', 'entity_type', 'entity_id', 'title', 'detail', 'created_at'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'actor_id', 'action', 'entity_type', 'entity_id', 'title', 'detail', 'created_at'
+        ])
+        && request.resource.data.actor_id == request.auth.uid
+        && request.resource.data.action in [
+          'project_created', 'project_updated', 'project_deleted',
+          'task_created', 'task_updated', 'task_deleted', 'comment_added',
+          'member_approved', 'member_role_updated', 'profile_updated'
+        ]
+        && request.resource.data.created_at == request.time;
+      allow update, delete: if false;
+    }
+
+    match /channels/{channelId} {
+      allow get: if isApproved() && channelId == 'general';
+      allow list: if false;
+      allow create: if isAdmin()
+        && channelId == 'general'
+        && request.resource.data.keys().hasAll([
+          'name', 'type', 'members', 'project_id', 'created_by', 'created_at',
+          'last_message', 'last_message_at', 'last_message_by'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'name', 'type', 'members', 'project_id', 'created_by', 'created_at',
+          'last_message', 'last_message_at', 'last_message_by'
+        ])
+        && request.resource.data.name == 'general'
+        && request.resource.data.type == 'general'
+        && request.resource.data.created_by == request.auth.uid
+        && request.resource.data.created_at == request.time
+        && request.resource.data.last_message == ''
+        && request.resource.data.last_message_at == null
+        && request.resource.data.last_message_by == '';
+      allow update: if isApproved()
+        && channelId == 'general'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'last_message', 'last_message_at', 'last_message_by'
+        ])
+        && request.resource.data.last_message is string
+        && request.resource.data.last_message.size() <= 120
+        && request.resource.data.last_message_by == request.auth.uid
+        && request.resource.data.last_message_at == request.time;
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow read: if isApproved() && channelId == 'general';
+        allow create: if isApproved()
+          && channelId == 'general'
+          && request.resource.data.keys().hasAll(['author_id', 'body', 'created_at'])
+          && request.resource.data.keys().hasOnly(['author_id', 'body', 'created_at'])
+          && request.resource.data.author_id == request.auth.uid
+          && request.resource.data.body is string
+          && request.resource.data.body.size() > 0
+          && request.resource.data.body.size() <= 2000
+          && request.resource.data.created_at == request.time
+          && getAfter(/databases/$(database)/documents/channels/$(channelId)).data.last_message_by == request.auth.uid
+          && getAfter(/databases/$(database)/documents/channels/$(channelId)).data.last_message_at == request.time;
+        allow update: if false;
+        allow delete: if isApproved()
+          && (resource.data.author_id == request.auth.uid || isAdmin());
+      }
+
+      match /reads/{userId} {
+        allow get: if isApproved() && userId == request.auth.uid;
+        allow list: if false;
+        allow create, update: if isApproved()
+          && userId == request.auth.uid
+          && request.resource.data.keys().hasOnly(['last_read_at'])
+          && request.resource.data.last_read_at == request.time;
+        allow delete: if false;
+      }
     }
   }
 }

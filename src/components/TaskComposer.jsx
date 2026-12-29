@@ -4,11 +4,19 @@ import { useAuth } from '../context/AuthContext.jsx'
 import { PRIORITIES, TASK_STATUSES } from '../lib/workflow.js'
 import Modal from './Modal.jsx'
 
-const emptyTask = { title: '', description: '', project_id: '', assigned_to: '', due_date: '', priority: 'medium', status: 'todo' }
+const emptyTask = { title: '', description: '', project_id: '', assigned_to: '', due_date: '', priority: 'medium', status: 'todo', labelsText: '', subtasksText: '' }
 
 export default function TaskComposer({ onClose, onCreated, projects = [], members = [], task = null }) {
   const { user } = useAuth()
-  const [form, setForm] = useState(task ? { ...task, project_id: task.project_id ?? '', assigned_to: task.assigned_to ?? '', due_date: task.due_date ?? '' } : emptyTask)
+  const [form, setForm] = useState(() => task ? {
+    ...emptyTask,
+    ...task,
+    project_id: task.project_id ?? '',
+    assigned_to: task.assigned_to ?? '',
+    due_date: task.due_date ?? '',
+    labelsText: (task.labels ?? []).join(', '),
+    subtasksText: (task.subtasks ?? []).map((subtask) => subtask.title).join('\n'),
+  } : emptyTask)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const update = (key, value) => setForm((current) => ({ ...current, [key]: value }))
@@ -25,17 +33,22 @@ export default function TaskComposer({ onClose, onCreated, projects = [], member
       due_date: form.due_date || null,
       priority: form.priority,
       status: form.status,
+      labels: [...new Set(form.labelsText.split(',').map((label) => label.trim()).filter(Boolean))].slice(0, 10),
+      subtasks: [...new Set(form.subtasksText.split('\n').map((title) => title.trim()).filter(Boolean))].slice(0, 30).map((title, index) => {
+        const existing = task?.subtasks?.find((item) => item.title === title)
+        return { id: existing?.id || `${user.uid}-${Date.now()}-${index}`, title, done: existing?.done ?? false }
+      }),
     }
     try {
       if (task) {
         await updateTask(task.id, payload)
         if (payload.assigned_to && payload.assigned_to !== task.assigned_to) {
-          await notifyTaskPerson(payload.assigned_to, user.id, task.id, `You have been assigned a task: ${payload.title}`)
+          await notifyTaskPerson(payload.assigned_to, user.uid, task.id, `You have been assigned a task: ${payload.title}`)
         }
       } else {
-        const created = await createTask({ ...payload, created_by: user.id })
+        const created = await createTask({ ...payload, created_by: user.uid })
         if (payload.assigned_to) {
-          await notifyTaskPerson(payload.assigned_to, user.id, created.id, `You have been assigned a task: ${payload.title}`)
+          await notifyTaskPerson(payload.assigned_to, user.uid, created.id, `You have been assigned a task: ${payload.title}`)
         }
       }
       await onCreated?.()
@@ -52,6 +65,8 @@ export default function TaskComposer({ onClose, onCreated, projects = [], member
       <form className="form-stack modal-form" onSubmit={handleSubmit}>
         <label>Task name<input autoFocus value={form.title} onChange={(e) => update('title', e.target.value)} placeholder="What needs to move forward?" maxLength={140} required /></label>
         <label>Details <span className="optional">Optional</span><textarea value={form.description} onChange={(e) => update('description', e.target.value)} placeholder="Add a little context for your teammate" rows={3} maxLength={3000} /></label>
+        <label>Labels <span className="optional">Optional · comma separated, up to 10</span><input value={form.labelsText} onChange={(e) => update('labelsText', e.target.value)} placeholder="design, launch, research" maxLength={240} /></label>
+        <label>Subtasks <span className="optional">Optional · one item per line</span><textarea value={form.subtasksText} onChange={(e) => update('subtasksText', e.target.value)} placeholder={'Draft outline\nReview with the team'} rows={3} maxLength={1800} /></label>
         <div className="form-grid">
           <label>Project<select value={form.project_id} onChange={(e) => update('project_id', e.target.value)}><option value="">No project</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
           <label>Assignee<select value={form.assigned_to} onChange={(e) => update('assigned_to', e.target.value)}><option value="">Unassigned</option>{members.filter((member) => member.approval_status === 'approved').map((member) => <option key={member.id} value={member.id}>{member.full_name}</option>)}</select></label>

@@ -1,0 +1,127 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function profilePath(userId) {
+      return /databases/$(database)/documents/profiles/$(userId);
+    }
+
+    function hasProfile() {
+      return signedIn() && exists(profilePath(request.auth.uid));
+    }
+
+    function isApproved() {
+      return hasProfile()
+        && get(profilePath(request.auth.uid)).data.approval_status == 'approved';
+    }
+
+    function isAdmin() {
+      return hasProfile()
+        && get(profilePath(request.auth.uid)).data.role == 'admin'
+        && get(profilePath(request.auth.uid)).data.approval_status == 'approved';
+    }
+
+    function validProject(data) {
+      return data.keys().hasAll(['name', 'description', 'color', 'status', 'start_date', 'due_date', 'created_by', 'created_at'])
+        && data.keys().hasOnly(['name', 'description', 'color', 'status', 'start_date', 'due_date', 'created_by', 'created_at'])
+        && data.name is string
+        && data.status in ['active', 'completed', 'archived'];
+    }
+
+    function validTask(data) {
+      return data.keys().hasAll(['project_id', 'title', 'description', 'status', 'priority', 'assigned_to', 'created_by', 'due_date', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['project_id', 'title', 'description', 'status', 'priority', 'assigned_to', 'created_by', 'due_date', 'created_at', 'updated_at'])
+        && data.title is string
+        && data.status in ['backlog', 'todo', 'in_progress', 'review', 'done']
+        && data.priority in ['low', 'medium', 'high', 'urgent'];
+    }
+
+    match /profiles/{userId} {
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.role == 'member'
+        && request.resource.data.approval_status == 'pending'
+        && request.resource.data.keys().hasOnly([
+          'full_name', 'email', 'role', 'approval_status', 'join_message', 'created_at'
+        ]);
+      allow get, list: if signedIn()
+        && (request.auth.uid == userId
+          || isAdmin()
+          || (isApproved() && resource.data.approval_status == 'approved'));
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'approval_status'])
+        && request.resource.data.role in ['admin', 'member']
+        && request.resource.data.approval_status in ['pending', 'approved', 'rejected'];
+      allow delete: if isAdmin();
+    }
+
+    match /projects/{projectId} {
+      allow read: if isApproved();
+      allow create: if isAdmin()
+        && validProject(request.resource.data)
+        && request.resource.data.created_by == request.auth.uid;
+      allow update: if isAdmin()
+        && validProject(request.resource.data)
+        && request.resource.data.created_by == resource.data.created_by;
+      allow delete: if isAdmin();
+    }
+
+    match /tasks/{taskId} {
+      allow read: if isApproved();
+      allow create: if isApproved()
+        && validTask(request.resource.data)
+        && request.resource.data.created_by == request.auth.uid;
+      allow update: if (isAdmin()
+          && validTask(request.resource.data)
+          && request.resource.data.created_by == resource.data.created_by)
+        || (isApproved()
+          && resource.data.created_by == request.auth.uid
+          && validTask(request.resource.data)
+          && request.resource.data.created_by == resource.data.created_by)
+        || (isApproved()
+          && resource.data.assigned_to == request.auth.uid
+          && validTask(request.resource.data)
+          && request.resource.data.created_by == resource.data.created_by
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updated_at']));
+      allow delete: if isAdmin()
+        || (isApproved() && resource.data.created_by == request.auth.uid);
+    }
+
+    match /comments/{commentId} {
+      allow read: if isApproved();
+      allow create: if isApproved()
+        && request.resource.data.keys().hasAll(['task_id', 'author_id', 'body', 'created_at'])
+        && request.resource.data.keys().hasOnly(['task_id', 'author_id', 'body', 'created_at'])
+        && request.resource.data.author_id == request.auth.uid
+        && request.resource.data.body is string
+        && request.resource.data.body.size() > 0
+        && request.resource.data.body.size() <= 3000
+        && exists(/databases/$(database)/documents/tasks/$(request.resource.data.task_id));
+      allow delete: if isAdmin()
+        || (isApproved() && resource.data.author_id == request.auth.uid)
+        || (isApproved()
+          && get(/databases/$(database)/documents/tasks/$(resource.data.task_id)).data.created_by == request.auth.uid);
+      allow update: if false;
+    }
+
+    match /notifications/{notificationId} {
+      allow read: if isApproved() && resource.data.recipient_id == request.auth.uid;
+      allow create: if isApproved()
+        && request.resource.data.keys().hasAll(['recipient_id', 'actor_id', 'task_id', 'message', 'read_at', 'created_at'])
+        && request.resource.data.keys().hasOnly(['recipient_id', 'actor_id', 'task_id', 'message', 'read_at', 'created_at'])
+        && request.resource.data.actor_id == request.auth.uid
+        && request.resource.data.recipient_id != request.auth.uid
+        && exists(/databases/$(database)/documents/tasks/$(request.resource.data.task_id))
+        && (get(/databases/$(database)/documents/tasks/$(request.resource.data.task_id)).data.created_by == request.resource.data.recipient_id
+          || get(/databases/$(database)/documents/tasks/$(request.resource.data.task_id)).data.assigned_to == request.resource.data.recipient_id);
+      allow update: if isApproved()
+        && resource.data.recipient_id == request.auth.uid
+        && request.resource.data.recipient_id == resource.data.recipient_id
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read_at']);
+      allow delete: if false;
+    }
+  }
+}
